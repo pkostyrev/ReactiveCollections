@@ -15,6 +15,13 @@ namespace ReactiveCollections
         private readonly IObservableList<T> _first;
         private readonly IObservableList<T> _second;
 
+        /// <summary>
+        /// Количество элементов первого источника в merged-списке. Ведётся
+        /// по событиям, а не через <c>_first.Count</c>: внутри батча источник
+        /// уже в финальном состоянии.
+        /// </summary>
+        private int _firstCount;
+
         public MergeNode(IObservableList<T> first, IObservableList<T> second)
         {
             _first = first ?? throw new ArgumentNullException(nameof(first));
@@ -30,6 +37,8 @@ namespace ReactiveCollections
         {
             foreach (var item in _first)
                 AddInternal(item);
+
+            _firstCount = Items.Count;
 
             foreach (var item in _second)
                 AddInternal(item);
@@ -55,11 +64,15 @@ namespace ReactiveCollections
                     break;
 
                 case AddChange<T> add:
-                    AddAtInternal(OffsetFor(sourceId) + add.Index, add.Item);
+                    if (AddAtInternal(OffsetFor(sourceId) + add.Index, add.Item)
+                        && sourceId == SourceFirst)
+                        _firstCount++;
                     break;
 
                 case RemoveChange<T> remove:
-                    RemoveAtInternal(OffsetFor(sourceId) + remove.Index);
+                    if (RemoveAtInternal(OffsetFor(sourceId) + remove.Index)
+                        && sourceId == SourceFirst)
+                        _firstCount--;
                     break;
 
                 case UpdateChange<T> update:
@@ -77,7 +90,7 @@ namespace ReactiveCollections
                     break;
 
                 case ResetChange<T>:
-                    OnReset();
+                    OnReset(sourceId);
                     break;
 
                 default:
@@ -91,21 +104,50 @@ namespace ReactiveCollections
         /// количество элементов первого — для второго.
         /// </summary>
         private int OffsetFor(int sourceId)
-            => sourceId == SourceFirst ? 0 : _first.Count;
+            => sourceId == SourceFirst ? 0 : _firstCount;
 
-        private void OnReset()
+        /// <summary>
+        /// Удаляет блок сброшенного источника, не перечитывая источники:
+        /// внутри батча они уже в финальном состоянии, а последующие
+        /// изменения батча применяются следом.
+        /// </summary>
+        /// <remarks>
+        /// Если после удаления merged-список пуст — публикуется один
+        /// <see cref="ResetChange{T}"/>. Иначе блок удаляется серией
+        /// <see cref="RemoveChange{T}"/> в одном <see cref="BatchChange{T}"/>:
+        /// <c>ResetChange</c> означает «список очищен», и подписчики
+        /// потеряли бы элементы другого источника.
+        /// </remarks>
+        private void OnReset(int sourceId)
         {
             ThrowIfDisposed();
 
-            bool hadItems = Items.Count > 0;
+            int start = OffsetFor(sourceId);
+            int count = sourceId == SourceFirst ? _firstCount : Items.Count - _firstCount;
 
-            Items.Clear();
+            if (count == 0)
+                return;
 
-            foreach (var item in _first) Items.Add(item);
-            foreach (var item in _second) Items.Add(item);
+            if (sourceId == SourceFirst)
+                _firstCount = 0;
 
-            if (hadItems || Items.Count > 0)
+            if (count == Items.Count)
+            {
+                Items.Clear();
                 Raise(new ResetChange<T>());
+                return;
+            }
+
+            BeginBatchMode();
+            try
+            {
+                for (int i = 0; i < count; i++)
+                    RemoveAtInternal(start);
+            }
+            finally
+            {
+                EndBatchMode();
+            }
         }
     }
 }

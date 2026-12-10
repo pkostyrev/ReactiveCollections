@@ -151,30 +151,14 @@ namespace ReactiveCollections
             MoveInternal(oldFilterIndex, newFilterIndex);
         }
 
+        /// <remarks>
+        /// Source не перечитывается: внутри батча он уже в финальном состоянии,
+        /// а последующие изменения батча применяются следом.
+        /// </remarks>
         protected override void OnReset(ResetChange<T> change)
         {
-            ThrowIfDisposed();
-
-            bool hadItems = Items.Count > 0;
-
-            Items.Clear();
             _sourceToFilter.Clear();
-
-            foreach (var item in Source)
-            {
-                if (_predicate(item))
-                {
-                    _sourceToFilter.Add(Items.Count);
-                    Items.Add(item);
-                }
-                else
-                {
-                    _sourceToFilter.Add(-1);
-                }
-            }
-
-            if (hadItems || Items.Count > 0)
-                Raise(new ResetChange<T>());
+            ResetInternal();
         }
 
         /// <summary>

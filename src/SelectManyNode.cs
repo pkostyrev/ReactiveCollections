@@ -261,8 +261,10 @@ namespace ReactiveCollections
         }
 
         /// <summary>
-        /// Полный rebuild: отписывается от всех inner, перечитывает source,
-        /// наполняет flat напрямую, райзит один <see cref="ResetChange{TResult}"/>.
+        /// Отписывается от всех inner и очищает flat одним
+        /// <see cref="ResetChange{TResult}"/>. Source не перечитывается:
+        /// внутри батча он уже в финальном состоянии, а последующие изменения
+        /// батча применяются следом.
         /// </summary>
         private void ResetSource()
         {
@@ -272,34 +274,7 @@ namespace ReactiveCollections
                 sub.Inner.Changed -= sub.Handler;
             _subscriptions.Clear();
 
-            bool hadItems = Items.Count > 0;
-            Items.Clear();
-
-            foreach (var sourceItem in _source)
-            {
-                var inner = GetInner(sourceItem);
-
-                Subscription sub = null!;
-                sub = new Subscription
-                {
-                    Source = sourceItem,
-                    Inner = inner,
-                    Handler = c => OnInnerChanged(sub, c),
-                    Count = 0
-                };
-
-                _subscriptions.Add(sub);
-                inner.Changed += sub.Handler;
-
-                for (int i = 0; i < inner.Count; i++)
-                {
-                    Items.Add(inner[i]);
-                    sub.Count++;
-                }
-            }
-
-            if (hadItems || Items.Count > 0)
-                Raise(new ResetChange<TResult>());
+            ResetInternal();
         }
 
         // -------------------------------------------------------------------

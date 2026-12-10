@@ -526,6 +526,22 @@ namespace ReactiveCollections.Tests
             Assert.That(flat, Is.EqualTo(new[] { 20, 30 }));
         }
 
+        [Test]
+        public void Reset_Source_ThenAdd_InsideBatch_DoesNotDuplicate()
+        {
+            var source = new ObservableList<Bag>();
+            source.Add(CreateBag(1, 10));
+            var flat = source.ObserveSelectMany(b => b.Items);
+
+            using (source.Batch())
+            {
+                source.Reset();
+                source.Add(CreateBag(2, 20));
+            }
+
+            Assert.That(flat, Is.EqualTo(new[] { 20 }));
+        }
+
         // -------------------------------------------------------------------
         // Дубликаты между разными inner
         // -------------------------------------------------------------------

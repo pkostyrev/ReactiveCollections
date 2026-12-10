@@ -29,7 +29,7 @@ ReactiveCollections — не копия `ObservableCollection<T>` и не ана
 > состояния**. Проекции — это живые узлы и могут быть источниками для
 > следующих проекций.
 
-Центральная идея новой архитектуры — **сопоставление по occurrence, а не
+Центральная идея архитектуры — **сопоставление по occurrence, а не
 по значению**:
 
     Source occurrence
@@ -66,15 +66,15 @@ ReactiveCollections — не копия `ObservableCollection<T>` и не ана
 | `IObservableList<T>` | Контракт чтения + событие + IDisposable | Источник или проекция |
 | `ObservableNode<T>` | Хранение элементов, публикация событий, жизненный цикл | `Items` + `Changed` |
 | `ObservableList<T>` | Корневой изменяемый источник | Add / AddAt / Remove / RemoveAt / Move / ... |
-| `ProjectionNode<TSource, TResult>` | База для одноисточниковых проекций | Filter / Select |
+| `ProjectionNode<TSource, TResult>` | База для одноисточниковых проекций | Filter / Select / GroupBy |
 | `KeyedProjectionNode<TKey, TSource, TResult>` | База для группирующих проекций | GroupBy |
-| `MergeNode<T>` | Объединение двух источников (Concat) | `first.Merge(second)` |
-| `SelectManyNode<TSource, TResult>` | Flattening вложенных коллекций (Concat) | `source.SelectMany(x => x.Items)` |
+| `MergeNode<T>` | Объединение двух источников (Concat) | `first.ObserveMerge(second)` |
+| `SelectManyNode<TSource, TResult>` | Flattening вложенных коллекций (Concat) | `source.ObserveSelectMany(x => x.Items)` |
 | `AggregateNode<TSource, TResult>` | Свёртка списка в одиночное значение | `ObserveCount` |
 | `ValueChange<T>` | Описание изменения одиночного значения | `OldValue → NewValue` |
 | `IObservableValue<T>` | Контракт реактивного значения | `Value` + `Changed` |
 | `ObservableValue<T>` | Корневое реактивное значение | `Set` / `Update` |
-| `OrderByNode<TSource, TKey>` | Живой отсортированный список (нестабильный) | `source.OrderBy(x => x.Level)` |
+| `OrderByNode<TSource, TKey>` | Живой отсортированный список (нестабильный) | `source.ObserveOrderBy(x => x.Level)` |
 
 ### Поток изменений
 
@@ -115,7 +115,7 @@ ReactiveCollections — не копия `ObservableCollection<T>` и не ана
 | `UpdateChange<T>` | `Item`, `int Index` | Поля объекта изменились, позиция та же |
 | `ReplaceChange<T>` | `OldItem`, `NewItem`, `int Index` | Замена в той же позиции |
 | `MoveChange<T>` | `Item`, `int FromIndex`, `int ToIndex` | Перемещение |
-| `ResetChange<T>` | — | Содержимое изменилось целиком |
+| `ResetChange<T>` | — | Коллекция очищена |
 | `BatchChange<T>` | `IReadOnlyList<Change<T>> Changes` | Группа изменений |
 
 **Индексы не nullable.** Изменения, адресующие конкретный occurrence,
@@ -130,6 +130,18 @@ ReactiveCollections — не копия `ObservableCollection<T>` и не ана
 - `UpdateChange.Index` — позиция элемента в состоянии на момент операции.
 - `ReplaceChange.Index` — позиция замены.
 - `MoveChange.FromIndex` — исходная позиция, `ToIndex` — конечная.
+
+**`ResetChange` означает «коллекция очищена»**, а не «перечитай
+источник». Узел, получивший `ResetChange`, очищает своё состояние
+и не обращается к источнику: внутри `BatchChange` источник уже в
+финальном состоянии, а следующие изменения батча придут следом.
+
+    // источник: [1]
+    using (list.Batch())
+    {
+        list.Reset();   // подписчик: очистить
+        list.Add(2);    // подписчик: добавить 2 → итог [2]
+    }
 
 **Индексы в `BatchChange` относятся к состоянию коллекции на момент
 соответствующей операции**, а не к финальному состоянию после всего
@@ -268,10 +280,10 @@ batch:
 | `ObserveCount()` | `Count()` | `IObservableValue<int>` |
 | `ObserveAny(pred)` | `Any(pred)` | `IObservableValue<bool>` |
 | `ObserveAll(pred)` | `All(pred)` | `IObservableValue<bool>` |
-| `ObserveSum(sel)` | `Sum(sel)` | `IObservableValue<TNumber>` |
+| `ObserveSum(sel)` | `Sum(sel)` | `IObservableValue<TNumber>` (`int`, `long`, `float`, `double`, `decimal`) |
 | `ObserveMin(sel)` | `Min(sel)` | `IObservableValue<T?>` |
 | `ObserveMax(sel)` | `Max(sel)` | `IObservableValue<T?>` |
-| `ObserveAverage(sel)` | `Average(sel)` | `IObservableValue<TNumber?>` |
+| `ObserveAverage(sel)` | `Average(sel)` | `IObservableValue<double?>` для `int`/`long`/`double`, `float?` для `float`, `decimal?` для `decimal` |
 
 ---
 
@@ -286,7 +298,13 @@ batch:
 - **`FilterNode`** — пересчёт через предикат: `_sourceToFilter` хранит
   для каждого source-индекса позицию в filter (или −1).
 - **`MergeNode`** — Concat: индекс = индекс в источнике + смещение.
-  Для второго источника смещение = количество элементов первого.
+  Для второго источника смещение = количество элементов первого блока.
+  Узел ведёт этот счётчик сам по событиям, а не читает `first.Count`:
+  внутри батча источник уже в финальном состоянии.
+- **`OrderByNode`** — позиция в результате определяется ключом
+  сортировки (бинарный поиск); `_sourceOrder` хранит соответствие
+  source-индекса записи в отсортированном порядке. `Move` в источнике
+  результат не меняет.
 - **`KeyedProjectionNode`** — индекс внутри группы вычисляется по
   количеству элементов той же группы перед данным occurrence в source.
 - **`SelectManyNode`** — индекс в `flat` вычисляется как смещение блока,
@@ -336,8 +354,10 @@ batch:
 узел отписывается от своих источников, но не трогает их.
 
 - `Dispose` идемпотентен.
-- После `Dispose` мутации (`Add`, `Remove`, `Update`, `Move`, `Reset`,
-  `BeginUpdate` и т.д.) бросают `ObjectDisposedException`.
+- После `Dispose` мутации (`Add`, `Remove`, `Update`, `Replace`, `Move`,
+  `Reset` и их индексные варианты) бросают `ObjectDisposedException`.
+  `BeginUpdate` / `Batch()` сами по себе не проверяют `Dispose`, но любая
+  мутация внутри батча бросит.
 - Чтение (`Count`, индексатор, `GetEnumerator`) после `Dispose` разрешено.
 - `Dispose` на `ObservableList<T>` помечает его как освобождённый
   и сбрасывает буфер активного батча (если он был открыт).
@@ -347,8 +367,8 @@ batch:
 Пример удаления цепочки:
 
     var source = new ObservableList<Player>();
-    var filter = source.Filter(p => p.Level >= 10);
-    var select = filter.Select(p => new PlayerView(p), (p, v) => v.Refresh(p));
+    var filter = source.ObserveWhere(p => p.Level >= 10);
+    var select = filter.ObserveSelect(p => new PlayerView(p), (p, v) => v.Refresh(p));
 
     select.Dispose();
     filter.Dispose();
@@ -358,8 +378,11 @@ batch:
 
 `BeginUpdate` / `EndUpdate` / `Batch()` накапливают изменения на **источнике**
 и райзят один `BatchChange`. Узлы (Filter, Select, GroupBy, Merge,
-SelectMany) **разворачивают** `BatchChange` в отдельные события для своих
-подписчиков — батч не пробрасывается насквозь.
+SelectMany, OrderBy) **разворачивают** `BatchChange` в отдельные события
+для своих подписчиков — батч не пробрасывается насквозь.
+
+Исключение — частичный сброс в `MergeNode` (см. 4.12): он публикует
+свой собственный `BatchChange` из серии `RemoveChange`.
 
 Вложенные батчи запрещены: `BeginUpdate` внутри открытого батча бросает
 `InvalidOperationException`.
@@ -431,6 +454,15 @@ SelectMany) **разворачивают** `BatchChange` в отдельные �
 `RemoveChange` и `AddChange`. Это решение самого `SelectManyNode`,
 а не общий закон для `Reset`.
 
+**`MergeNode`: `Reset` одного из источников**
+
+Сбрасывается только блок этого источника. Если после этого merged-список
+пуст — публикуется один `ResetChange`. Если в нём остались элементы
+другого источника — блок удаляется серией `RemoveChange`, собранной
+в один `BatchChange`. Одиночный `ResetChange` здесь был бы неверен:
+downstream-узлы очистились бы целиком и потеряли элементы другого
+источника.
+
 **`ResetInternal` на пустой коллекции не райзит событие**
 
 `ObservableNode.ResetInternal` возвращает `false` и не публикует
@@ -440,9 +472,9 @@ SelectMany) **разворачивают** `BatchChange` в отдельные �
 
 ### 4.13 Целевые платформы
 
-`netstandard2.0`. Поддерживаются платформы, совместимые с .NET Standard
-2.0, включая .NET Framework 4.6.2+, .NET Core, .NET 5+ и Unity
-с поддержкой .NET Standard 2.0.
+Библиотека собирается под `netstandard2.0` и `net472`. Поддерживаются
+платформы, совместимые с .NET Standard 2.0, включая .NET Framework
+4.6.2+, .NET Core, .NET 5+ и Unity с поддержкой .NET Standard 2.0.
 
 ### 4.14 ObserveOrderBy — нестабильная сортировка
 
@@ -508,7 +540,7 @@ OrderByNode поддерживает порядок элементов по кл
     var a = new ObservableList<Player>();
     var b = new ObservableList<Player>();
 
-    var merged = a.Merge(b);
+    var merged = a.ObserveMerge(b);
     // merged = [элементы a, затем элементы b]
 
     a.Add(p);   // p встаёт в конец блока a, перед элементами b

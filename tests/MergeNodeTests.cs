@@ -705,13 +705,12 @@ namespace ReactiveCollections.Tests
         }
 
         [Test]
-        public void Reset_FirstSource_RaisesSingleReset()
+        public void Reset_FirstSource_SecondEmpty_RaisesSingleReset()
         {
             var first = new ObservableList<int>();
             var second = new ObservableList<int>();
 
             first.Add(1);
-            second.Add(2);
 
             var merged = first.ObserveMerge(second);
 
@@ -722,6 +721,51 @@ namespace ReactiveCollections.Tests
 
             Assert.That(events.Count, Is.EqualTo(1));
             Assert.That(events[0], Is.TypeOf<ResetChange<int>>());
+        }
+
+        [Test]
+        public void Reset_FirstSource_SecondNonEmpty_RaisesBatchOfRemoves()
+        {
+            var first = new ObservableList<int>();
+            var second = new ObservableList<int>();
+
+            first.Add(1);
+            first.Add(2);
+            second.Add(3);
+
+            var merged = first.ObserveMerge(second);
+
+            var events = new List<Change<int>>();
+            merged.Changed += e => events.Add(e);
+
+            first.Reset();
+
+            Assert.That(events.Count, Is.EqualTo(1));
+            Assert.That(events[0], Is.TypeOf<BatchChange<int>>());
+
+            var batch = (BatchChange<int>)events[0];
+            Assert.That(batch.Changes.Count, Is.EqualTo(2));
+            Assert.That(batch.Changes, Is.All.TypeOf<RemoveChange<int>>());
+        }
+
+        [Test]
+        public void Reset_PartialSource_DownstreamFilterKeepsOtherItems()
+        {
+            var first = new ObservableList<int>();
+            var second = new ObservableList<int>();
+
+            first.Add(1);
+            second.Add(3);
+
+            var merged = first.ObserveMerge(second);
+            var filtered = merged.ObserveWhere(x => x > 0);
+
+            first.Reset();
+            Assert.That(filtered, Is.EqualTo(new[] { 3 }));
+
+            second.Reset();
+            first.Add(5);
+            Assert.That(filtered, Is.EqualTo(new[] { 5 }));
         }
 
         [Test]
@@ -776,6 +820,25 @@ namespace ReactiveCollections.Tests
             Assert.That(merged, Does.Contain(2));
             Assert.That(merged, Does.Contain(3));
             Assert.That(merged, Does.Contain(4));
+        }
+
+        [Test]
+        public void Reset_ThenAdd_InsideBatch_DoesNotDuplicate()
+        {
+            var first = new ObservableList<int>();
+            var second = new ObservableList<int>();
+            first.Add(1);
+            second.Add(3);
+
+            var merged = first.ObserveMerge(second);
+
+            using (first.Batch())
+            {
+                first.Reset();
+                first.Add(2);
+            }
+
+            Assert.That(merged, Is.EqualTo(new[] { 2, 3 }));
         }
 
         // -------------------------------------------------------------------

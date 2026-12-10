@@ -201,28 +201,15 @@ namespace ReactiveCollections
             _sourceOrder.Insert(change.ToIndex, entry);
         }
 
+        /// <summary>
+        /// Источник не перечитывается: внутри батча он уже в финальном
+        /// состоянии, а последующие изменения батча применяются следом.
+        /// </summary>
         private void OnReset()
         {
-            ThrowIfDisposed();
-
             _sourceOrder.Clear();
             _sortedOrder.Clear();
-
-            bool hadItems = Items.Count > 0;
-            Items.Clear();
-
-            foreach (var item in _source)
-            {
-                var entry = new Entry(_selector(item));
-                _sourceOrder.Add(entry);
-
-                int sortedIndex = FindSortedIndex(entry);
-                _sortedOrder.Insert(sortedIndex, entry);
-                Items.Insert(sortedIndex, item);
-            }
-
-            if (hadItems || Items.Count > 0)
-                Raise(new ResetChange<TSource>());
+            ResetInternal();
         }
 
         // -------------------------------------------------------------------

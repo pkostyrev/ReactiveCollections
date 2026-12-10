@@ -613,6 +613,23 @@ namespace ReactiveCollections.Tests
             Assert.That(sorted[0].Level, Is.EqualTo(5));
         }
 
+        [Test]
+        public void Reset_ThenAdd_InsideBatch_DoesNotDuplicate()
+        {
+            var source = new ObservableList<int>();
+            source.Add(1);
+
+            var sorted = source.ObserveOrderBy(x => x);
+
+            using (source.Batch())
+            {
+                source.Reset();
+                source.Add(2);
+            }
+
+            Assert.That(sorted, Is.EqualTo(new[] { 2 }));
+        }
+
         // -------------------------------------------------------------------
         // Равные ключи
         // -------------------------------------------------------------------

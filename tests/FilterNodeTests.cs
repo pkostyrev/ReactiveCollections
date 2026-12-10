@@ -678,6 +678,23 @@ namespace ReactiveCollections.Tests
             Assert.That(events[0], Is.TypeOf<ResetChange<int>>());
         }
 
+        [Test]
+        public void Reset_ThenAdd_InsideBatch_DoesNotDuplicate()
+        {
+            var source = new ObservableList<int>();
+            source.Add(1);
+
+            var filter = source.ObserveWhere(x => x > 0);
+
+            using (source.Batch())
+            {
+                source.Reset();
+                source.Add(2);
+            }
+
+            Assert.That(filter, Is.EqualTo(new[] { 2 }));
+        }
+
         // -------------------------------------------------------------------
         // Цепочки
         // -------------------------------------------------------------------
